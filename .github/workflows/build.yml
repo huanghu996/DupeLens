@@ -1,0 +1,37 @@
+name: Build macOS app
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and package universal app
+        run: |
+          set -eu
+          make test
+          a="寻重.app"
+          mkdir -p "$a/Contents/MacOS"
+          cp Info.plist "$a/Contents/"
+          plutil -insert CFBundleShortVersionString -string 1.0.0 "$a/Contents/Info.plist"
+          plutil -insert LSMinimumSystemVersion -string 14.0 "$a/Contents/Info.plist"
+          for arch in arm64 x86_64; do
+            xcrun swiftc -parse-as-library -target "$arch-apple-macosx14.0" -O Lens.swift -o "$arch"
+          done
+          xcrun lipo -create arm64 x86_64 -output "$a/Contents/MacOS/DupeLens"
+          codesign --force --sign - "$a"
+          codesign --verify --strict --all-architectures "$a"
+          ditto -c -k --norsrc --keepParent "$a" DupeLens-1.0.0-macOS-universal.zip
+          ditto -x -k DupeLens-1.0.0-macOS-universal.zip unpacked
+          codesign --verify --strict --all-architectures "unpacked/$a"
+          mkdir sample
+          echo test > sample/a
+          cp sample/a sample/b
+          "unpacked/$a/Contents/MacOS/DupeLens" --scan 1 "$PWD/sample" 2> report.json | grep '^2 0 1 5$'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS
+          path: DupeLens-1.0.0-macOS-universal.zip
